@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<!--
+  Liquid Glass Lab — real-time refracting glass for the web.
+  https://github.com/shadowforge-tech/liquid-glass-lab
+
+  Copyright 2026 The Liquid Glass Lab authors
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+
+  "Liquid Glass" is a design language of Apple Inc. This is an independent,
+  from-scratch implementation of the underlying optics, not affiliated with
+  or derived from Apple Inc.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Liquid Glass Lab — real refraction, spectral dispersion, TIR</title>
+<style>
+  :root{
+    --ui-bg: rgba(16,17,20,.82);
+    --ui-line: rgba(255,255,255,.10);
+    --ui-fg: #e9eaee;
+    --ui-dim: #8b8f9a;
+    --accent: #d8ff3e;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0a0b0d;
+    font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;
+    color:var(--ui-fg);-webkit-font-smoothing:antialiased}
+  canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+  canvas#gl.drag{cursor:grabbing}
+
+  #ui{
+    position:fixed;top:16px;right:16px;width:294px;max-height:calc(100vh - 32px);
+    display:flex;flex-direction:column;
+    background:var(--ui-bg);backdrop-filter:blur(24px) saturate(1.6);
+    -webkit-backdrop-filter:blur(24px) saturate(1.6);
+    border:1px solid var(--ui-line);border-radius:16px;
+    box-shadow:0 24px 60px -12px rgba(0,0,0,.7);
+    font-size:11px;z-index:10;overflow:hidden;
+  }
+  #ui header{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:12px 14px;border-bottom:1px solid var(--ui-line);cursor:pointer;user-select:none;flex:0 0 auto}
+  #ui header h1{margin:0;font-size:11px;font-weight:650;letter-spacing:.09em;text-transform:uppercase}
+  #ui header span{color:var(--ui-dim);font-size:14px;line-height:1;transition:transform .18s}
+  #ui.collapsed header span{transform:rotate(-90deg)}
+  #ui.collapsed #body{display:none}
+  #body{padding:8px 14px 14px;overflow-y:auto;scrollbar-width:thin}
+  .grp{margin-top:12px}
+  .grp > b{display:block;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--ui-dim);
+    margin:0 0 8px;padding-bottom:5px;border-bottom:1px solid var(--ui-line)}
+  .row{display:grid;grid-template-columns:1fr 48px;gap:6px;align-items:center;margin:7px 0}
+  .row label{color:#c3c6cf;font-size:10.5px}
+  .row output{font-variant-numeric:tabular-nums;text-align:right;color:var(--accent);
+    font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px}
+  .row input[type=range]{grid-column:1 / -1;-webkit-appearance:none;appearance:none;width:100%;height:14px;background:transparent;margin:0}
+  input[type=range]::-webkit-slider-runnable-track{height:2px;background:rgba(255,255,255,.16);border-radius:2px}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;border-radius:50%;
+    background:var(--accent);margin-top:-4.5px;box-shadow:0 0 0 3px rgba(216,255,62,.14)}
+  input[type=range]::-moz-range-track{height:2px;background:rgba(255,255,255,.16);border-radius:2px}
+  input[type=range]::-moz-range-thumb{width:11px;height:11px;border:0;border-radius:50%;background:var(--accent)}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:14px}
+  button{font:inherit;font-size:10px;letter-spacing:.05em;text-transform:uppercase;padding:8px 6px;
+    border-radius:8px;border:1px solid var(--ui-line);background:rgba(255,255,255,.05);
+    color:var(--ui-fg);cursor:pointer;transition:background .15s}
+  button:hover{background:rgba(255,255,255,.11)}
+  .presets{display:flex;flex-wrap:wrap;gap:5px}
+  .presets button{flex:1 1 auto;text-transform:none;letter-spacing:0;font-size:10px;padding:6px 8px}
+
+  #hint{position:fixed;left:16px;bottom:16px;z-index:10;max-width:340px;
+    padding:11px 14px;border-radius:12px;border:1px solid var(--ui-line);
+    background:var(--ui-bg);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+    font-size:11px;line-height:1.65;color:#b9bcc5}
+  #hint kbd{font-family:ui-monospace,Menlo,monospace;font-size:10px;background:rgba(255,255,255,.09);
+    border:1px solid var(--ui-line);border-radius:4px;padding:1px 5px;color:var(--ui-fg)}
+  #hint b{color:var(--accent);font-weight:600}
+  #fps{position:fixed;left:16px;top:16px;z-index:10;font-family:ui-monospace,Menlo,monospace;
+    font-size:10px;color:var(--ui-dim);background:var(--ui-bg);border:1px solid var(--ui-line);
+    padding:5px 9px;border-radius:7px;backdrop-filter:blur(20px)}
+  #err{position:fixed;inset:0;z-index:99;display:none;padding:40px;overflow:auto;
+    background:#0a0b0d;color:#ff8080;font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="fps">— fps</div>
+
+<div id="ui">
+  <header id="uihead"><h1>Liquid Glass Lab</h1><span>▾</span></header>
+  <div id="body">
+    <div class="grp"><b>Presets</b>
+      <div class="presets">
+        <button data-preset="apple">Apple-ish</button>
+        <button data-preset="thick">Thick slab</button>
+        <button data-preset="prism">Prism</button>
+        <button data-preset="lens">Loupe</button>
+        <button data-preset="nav">Nav bar</button>
+      </div>
+    </div>
+    <div class="grp"><b>Optics</b>
+      <div class="row"><label>Index of refraction</label><output id="o_ior"></output>
+        <input type="range" id="s_ior" min="1.0" max="2.2" step="0.005"></div>
+      <div class="row"><label>Dispersion (rainbow)</label><output id="o_disp"></output>
+        <input type="range" id="s_disp" min="0" max="4" step="0.01"></div>
+      <div class="row"><label>Spectral samples</label><output id="o_samp"></output>
+        <input type="range" id="s_samp" min="3" max="16" step="1"></div>
+      <div class="row"><label>Optical depth (px)</label><output id="o_depth"></output>
+        <input type="range" id="s_depth" min="0" max="90" step="0.5"></div>
+      <div class="row"><label>Magnification</label><output id="o_mag"></output>
+        <input type="range" id="s_mag" min="1" max="1.6" step="0.005"></div>
+    </div>
+    <div class="grp"><b>Surface</b>
+      <div class="row"><label>Bevel width (px)</label><output id="o_bev"></output>
+        <input type="range" id="s_bev" min="2" max="90" step="0.5"></div>
+      <div class="row"><label>Bevel height (px)</label><output id="o_thick"></output>
+        <input type="range" id="s_thick" min="0" max="80" step="0.5"></div>
+      <div class="row"><label>Rim slope limit</label><output id="o_slope"></output>
+        <input type="range" id="s_slope" min="0.3" max="6" step="0.05"></div>
+      <div class="row"><label>Lip / edge inversion</label><output id="o_lip"></output>
+        <input type="range" id="s_lip" min="0" max="1.6" step="0.01"></div>
+      <div class="row"><label>Corner radius (px)</label><output id="o_rad"></output>
+        <input type="range" id="s_rad" min="0" max="240" step="1"></div>
+      <div class="row"><label>Squircle exponent</label><output id="o_sq"></output>
+        <input type="range" id="s_sq" min="2" max="8" step="0.1"></div>
+      <div class="row"><label>Panel width</label><output id="o_pw"></output>
+        <input type="range" id="s_pw" min="120" max="900" step="2"></div>
+      <div class="row"><label>Panel height</label><output id="o_ph"></output>
+        <input type="range" id="s_ph" min="60" max="420" step="2"></div>
+    </div>
+    <div class="grp"><b>Material &amp; light</b>
+      <div class="row"><label>Specular</label><output id="o_spec"></output>
+        <input type="range" id="s_spec" min="0" max="2.5" step="0.01"></div>
+      <div class="row"><label>Fresnel / sheen</label><output id="o_fres"></output>
+        <input type="range" id="s_fres" min="0" max="1.5" step="0.01"></div>
+      <div class="row"><label>Frost (blur)</label><output id="o_frost"></output>
+        <input type="range" id="s_frost" min="0" max="10" step="0.05"></div>
+      <div class="row"><label>Tint</label><output id="o_tint"></output>
+        <input type="range" id="s_tint" min="0" max="0.6" step="0.005"></div>
+      <div class="row"><label>Contact shadow</label><output id="o_sh"></output>
+        <input type="range" id="s_sh" min="0" max="1.5" step="0.01"></div>
+    </div>
+    <div class="grp"><b>Motion</b>
+      <div class="row"><label>Scroll reactivity</label><output id="o_react"></output>
+        <input type="range" id="s_react" min="0" max="2.5" step="0.01"></div>
+    </div>
+    <div class="btns">
+      <button id="b_copy">Copy JSON</button>
+      <button id="b_reset">Reset</button>
+    </div>
+  </div>
+</div>
+
+<div id="hint">
+  <b>Scroll</b> to run text under the glass · <b>Drag</b> to move the panel<br>
+  Hold <kbd>space</kbd> = dispersion off (A/B) · <kbd>G</kbd> = hairline grid · <kbd>H</kbd> = hide UI
+</div>
+<div id="err"></div>
+
+<script>
+/* ============================================================================
+   LIQUID GLASS LAB
+   Snell refraction through a bevelled superellipse height field, Cauchy
+   spectral dispersion, total internal reflection at the exit face, Schlick
+   Fresnel + specular, anisotropic footprint filtering.
+
+   Two draw calls per frame:
+     PASS A  fullscreen triangle -> the page + contact shadow.  Cheap.
+     PASS B  a quad covering ONLY the panel's bounding box -> the glass.
+   Pass B never early-outs, so screen-space derivatives stay valid, which is
+   what lets us do correct textureGrad filtering. That single detail is the
+   difference between "glass" and "rainbow confetti".
+   ========================================================================== */
+
+const DEFAULTS = {
+  ior: 1.50, disp: 1.50, samp: 8, depth: 30, mag: 1.195,
+  bev: 36, thick: 22, slope: 1.55, lip: 0.32, rad: 999, sq: 4.2, pw: 470, ph: 148,
+  spec: 1.15, fres: 0.65, frost: 0.0, tint: 0.04, sh: 0.55, react: 1.0
+};
+const PRESETS = {
+  apple: {},
+  thick: { ior:1.60, disp:1.9, depth:48, mag:1.13, bev:48, thick:34, slope:1.9,
+           lip:0.55, ph:210, frost:0.45, spec:1.3, tint:0.08 },
+  prism: { ior:1.70, disp:3.0, samp:14, depth:38, bev:40, thick:30, slope:2.2,
+           lip:0.85, spec:1.5, fres:1.0, tint:0.0 },
+  lens:  { ior:1.46, disp:0.6, depth:14, mag:1.34, bev:70, thick:18, slope:1.15,
+           lip:0.08, sq:5.6, pw:340, ph:340, rad:170, spec:0.8 },
+  // wide + short: a nav bar has little vertical room, so the bevel has to be
+  // narrow and the optical depth carries the thickness instead.
+  nav:   { ior:1.50, disp:1.25, depth:22, mag:1.195, bev:17, thick:12, slope:1.35,
+           lip:0.30, sq:4.4, pw:880, ph:72, rad:36, spec:1.1, fres:0.6,
+           frost:0.30, tint:0.05, sh:0.65 }
+};
+const P = { ...DEFAULTS };
+const fail = m => { const e=document.getElementById('err'); e.style.display='block'; e.textContent=m; throw new Error(m); };
+
+/* ------------------------------------------------------------ pass A shaders */
+const VS_FULL = `#version 300 es
+void main(){
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FS_BG = `#version 300 es
+precision highp float;
+uniform sampler2D uContent;
+uniform vec2  uRes, uContentPx, uCenter, uHalf;
+uniform float uScroll, uRadius, uSq, uThick, uShadow;
+out vec4 fragColor;
+
+float sdBox(vec2 p, vec2 b, float r, float n){
+  vec2 q = abs(p) - b + r;
+  vec2 m = max(q, 0.0);
+  return min(max(q.x, q.y), 0.0) + pow(pow(m.x, n) + pow(m.y, n), 1.0 / n) - r;
+}
+void main(){
+  vec2 p  = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 uv = vec2(p.x, p.y + uScroll) / uContentPx;
+  vec3 c  = texture(uContent, uv).rgb;                 // sRGB texture -> linear
+
+  // contact shadow: the slab has volume, so it occludes what is under it
+  float sd = sdBox(p - uCenter - vec2(0.0, uThick * 0.7), uHalf, uRadius, uSq);
+  float sh = exp(-max(sd, 0.0) / max(uThick * 1.15 + 10.0, 1.0));
+  c *= 1.0 - uShadow * 0.5 * sh;
+
+  fragColor = vec4(pow(max(c, 0.0), vec3(1.0 / 2.2)), 1.0);
+}`;
+
+/* ------------------------------------------------------------ pass B shaders */
+const VS_QUAD = `#version 300 es
+uniform vec4 uQuad;   // x0,y0,x1,y1 device px, y-down
+uniform vec2 uRes;
+void main(){
+  vec2 c   = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
+  vec2 px  = mix(uQuad.xy, uQuad.zw, c);
+  gl_Position = vec4(px.x / uRes.x * 2.0 - 1.0, 1.0 - px.y / uRes.y * 2.0, 0.0, 1.0);
+}`;
+
+const FS_GLASS = `#version 300 es
+precision highp float;
+
+uniform sampler2D uContent;
+uniform vec2  uRes, uContentPx, uCenter, uHalf;
+uniform float uScroll, uRadius, uSq, uBevel, uThick, uDepth, uLip, uSlope;
+uniform float uIOR, uDisp, uMag, uSpec, uFres, uFrost, uTint;
+uniform int   uSamples, uGrid, uDebug;
+out vec4 fragColor;
+
+/* --- signed distance to a superelliptical rounded box ---------------------
+   n = 2  -> circular corner (a plain border-radius)
+   n ~ 4.2 -> Apple's continuous-curvature squircle. No jump in curvature at
+   the corner, which is exactly why their edges read as moulded, not cut.   */
+float sdBox(vec2 p, vec2 b, float r, float n){
+  vec2 q = abs(p) - b + r;
+  vec2 m = max(q, 0.0);
+  return min(max(q.x, q.y), 0.0) + pow(pow(m.x, n) + pow(m.y, n), 1.0 / n) - r;
+}
+
+/* --- bevel profile --------------------------------------------------------
+   t = 0 at the outer rim, 1 at the flat top.
+   convexP is the quartic squircle arc: near-vertical at the rim (all the
+   bending lives there), flattening smoothly into the top.
+   The lip subtracts a shallow dip just inside the rim. That local concavity
+   flips the normal, which flips the image in a thin band -- the inverted
+   sliver you see at the edge of a real glass paperweight. It is what makes
+   letters look PULLED rather than merely smeared.                           */
+float convexP(float t){ return pow(1.0 - pow(1.0 - t, 4.0), 0.25); }
+float profile(float t){
+  return convexP(t) - uLip * exp(-pow((t - 0.40) / 0.24, 2.0)) * 0.20;
+}
+float heightAt(vec2 p){
+  float d = -sdBox(p - uCenter, uHalf, uRadius, uSq);      // >0 inside
+  return uThick * profile(clamp(d / max(uBevel, 1.0), 0.0, 1.0));
+}
+
+/* --- spectral weights -----------------------------------------------------
+   Stand-in for the CIE colour-matching curves. The exact shape barely
+   matters. What matters is that we NORMALISE by the accumulated weight, so a
+   pixel where every wavelength lands on the same texel reproduces that texel
+   exactly. Skip that and the glass tints, and the whole thing looks dirty.  */
+vec3 spectralWeight(float x){
+  return max(vec3(
+    smoothstep(0.42, 0.66, x) + 0.32 * smoothstep(0.12, 0.00, x),
+    smoothstep(0.16, 0.46, x) - smoothstep(0.62, 0.95, x),
+    smoothstep(0.36, 0.12, x) * 1.05
+  ), vec3(0.0));
+}
+
+/* --- two-surface refraction, branchless ----------------------------------
+   Enter through the curved top, exit through the flat bottom. The exit is
+   where total internal reflection can happen (dense -> rare), and that is
+   what draws the hard caustic line around a thick edge. Everyone skips it.
+   Branchless so control flow stays uniform and dFdx below stays legal.     */
+vec2 refractOffset(vec3 N, float ior, float depth, out float tir){
+  vec3 R1 = refract(vec3(0.0, 0.0, -1.0), N, 1.0 / ior);
+  vec3 R2 = refract(R1, vec3(0.0, 0.0, 1.0), ior);
+  float ok = step(1e-6, dot(R2, R2));
+  tir = 1.0 - ok;
+  vec2 o = mix(-R1.xy * depth * 1.05,
+               R2.xy / max(-R2.z, 1e-3) * depth, ok);
+  float lim = min(uHalf.x, uHalf.y) * 2.2 + 40.0;   // never grab half the page
+  return o * min(1.0, lim / max(length(o), 1e-4));
+}
+
+vec3 studioEnv(vec3 N){
+  float up   = smoothstep(-0.25, 0.85, -N.y * 0.9 + 0.25);
+  float band = pow(smoothstep(0.15, 0.02, abs(N.y + 0.42)), 2.0);
+  return vec3(0.015) + vec3(0.95, 0.97, 1.0) * (up * 0.26 + band * 0.5);
+}
+
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+
+  float sd   = sdBox(p - uCenter, uHalf, uRadius, uSq);
+  float aa   = max(fwidth(sd), 1e-4);
+  float mask = 1.0 - smoothstep(-aa, aa, sd);
+
+  // ---- normal from the height field, with the knife edge rounded off ------
+  // The quartic profile has INFINITE slope at t=0. A height field cannot
+  // represent that, so it aliases violently. Clamping the gradient is the
+  // physical equivalent of rounding the very lip of the bevel.
+  float e  = 1.0;
+  float hx = heightAt(p + vec2(e, 0.0)) - heightAt(p - vec2(e, 0.0));
+  float hy = heightAt(p + vec2(0.0, e)) - heightAt(p - vec2(0.0, e));
+  vec2  g  = vec2(hx, hy) / (2.0 * e);
+  g *= min(1.0, uSlope / max(length(g), 1e-5));
+  vec3  N  = normalize(vec3(-g, 1.0));
+
+  float prof  = clamp(heightAt(p) / max(uThick, 0.001), 0.0, 1.0);
+  float depth = uDepth + uThick * prof;
+
+  // a thick slab is a weak lens everywhere, not only at the rim
+  vec2 basePos = uCenter + (p - uCenter) / max(uMag, 1.0);
+
+  // ---- footprint for anisotropic filtering --------------------------------
+  // The rim COMPRESSES the backdrop: many source texels land on one output
+  // pixel. That is minification, and unfiltered minification is what turns
+  // everyone else's glass edge into sparkling noise. Take the derivative of
+  // the mid-wavelength sample position and hand it to textureGrad, which
+  // gives an elongated, correctly-oriented footprint -- sharp along the rim,
+  // blurred across it, exactly like real caustics.
+  float tirMid;
+  vec2 midPos = basePos + refractOffset(N, uIOR, depth, tirMid);
+  vec2 midUV  = vec2(midPos.x, midPos.y + uScroll) / uContentPx;
+  // dFdx/dFdy already encode the compression, but hardware anisotropy caps out
+  // (usually 16:1) and the bevel routinely exceeds that. Widen by the local
+  // slope as well, so the band degrades into a smooth smear instead of moire.
+  float widen = (1.0 + uFrost * 6.0) * (1.0 + length(g) * 0.55);
+  vec2 ddx = dFdx(midUV) * widen;
+  vec2 ddy = dFdy(midUV) * widen;
+
+  // ---- spectral loop -------------------------------------------------------
+  vec3 acc = vec3(0.0), wsum = vec3(0.0);
+  float tirAmt = 0.0;
+  for (int i = 0; i < 16; i++){
+    if (i >= uSamples) break;
+    float t   = (float(i) + 0.5) / float(uSamples);
+    float lam = mix(0.40, 0.68, t);                  // micrometres, violet -> red
+
+    // Cauchy  n(lambda) = A + B / lambda^2, anchored so green (0.54 um) == uIOR.
+    // Real crown glass has B ~ 0.0042 um^2, which is utterly invisible across
+    // 30 px of UI. uDisp is the deliberate exaggeration. This is the ONE place
+    // the model lies, and it is the entire reason the edges throw a rainbow.
+    float B    = 0.0042 * uDisp * 34.0;
+    float iorL = uIOR + B * (1.0 / (lam * lam) - 1.0 / (0.54 * 0.54));
+
+    float tir;
+    vec2 sp = basePos + refractOffset(N, iorL, depth, tir);
+    tirAmt += tir / float(uSamples);
+
+    vec2 uv = vec2(sp.x, sp.y + uScroll) / uContentPx;
+    vec3 w  = spectralWeight(t);
+    acc  += textureGrad(uContent, uv, ddx, ddy).rgb * w;
+    wsum += w;
+  }
+  vec3 col = acc / max(wsum, vec3(1e-4));
+
+  // past the critical angle the ray cannot leave through the bottom face
+  col = mix(col, col * 0.16, tirAmt * 0.8);
+
+  // Beer-Lambert-ish absorption: thicker glass, more colour
+  col = mix(col, col * vec3(0.80, 0.92, 1.06), uTint * (0.35 + prof));
+
+  // Schlick Fresnel -> environment sheen
+  float F = 0.04 + 0.96 * pow(1.0 - clamp(N.z, 0.0, 1.0), 5.0);
+  col = mix(col, studioEnv(N), clamp(F * uFres, 0.0, 0.88));
+
+  // ---- specular + rim light -------------------------------------------------
+  // The bevel compresses a lot of backdrop into very few pixels. Physically
+  // correct, visually mush. Real glass gets away with it because a bright
+  // caustic highlight rides the same band and dominates it. So: one tight
+  // key, one broad fill, and a rim term keyed to how steep the surface is.
+  // Without the rim light the edge reads as a dark smear, not as glass.
+  vec3 V   = vec3(0.0, 0.0, 1.0);
+  vec3 H1  = normalize(vec3(-0.42, -0.72, 0.55) + V);
+  vec3 H2  = normalize(vec3( 0.58,  0.60, 0.50) + V);
+  float s1 = pow(max(dot(H1, N), 0.0), 46.0);
+  float s2 = pow(max(dot(H2, N), 0.0), 11.0);
+
+  float steep = clamp(length(N.xy) / max(uSlope, 0.01) * 1.6, 0.0, 1.0);
+  float rim   = pow(steep, 2.2) * (0.55 + 0.45 * max(dot(normalize(N.xy + 1e-5), vec2(-0.5, -0.86)), 0.0));
+
+  // Gate specular by the SAME Fresnel term. At normal incidence F = 0.04, so
+  // the flat top stays clear; at the rim F -> 1 and the highlight blazes.
+  // Skip this and the broad fill washes the whole panel milky grey -- the
+  // single most common reason DIY glass looks like frosted plastic.
+  col += (s1 * 1.35 + s2 * 0.30 + rim * 0.42) * uSpec * (0.06 + 0.94 * F);
+
+  if (uGrid == 1){
+    vec2 gg = abs(fract((p + vec2(0.0, uScroll)) / 32.0) - 0.5);
+    col = mix(col, vec3(1.0, 0.25, 0.25), (1.0 - smoothstep(0.0, 0.03, min(gg.x, gg.y))) * 0.35);
+  }
+
+  // ---- diagnostics (press D) ----
+  if (uDebug == 1) col = vec3(N.xy * 0.5 + 0.5, 0.0);                        // normal
+  if (uDebug == 2) col = vec3(length(midPos - basePos) / 120.0);             // offset magnitude
+  if (uDebug == 3) col = vec3(prof);                                         // bevel profile
+  if (uDebug == 4) col = vec3(fract(midPos.y / 40.0), fract(midPos.x / 40.0), 0.0); // sample pos
+  if (uDebug == 5) col = vec3(tirAmt, 0.0, 0.0);                             // TIR coverage
+
+  vec3 srgb = pow(max(col, 0.0), vec3(1.0 / 2.2));
+  fragColor = vec4(srgb * mask, mask);       // premultiplied
+}`;
+
+/* ------------------------------------------------------------------ webgl */
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl2', { antialias:false, alpha:false, premultipliedAlpha:false });
+if (!gl) fail('WebGL2 is not available in this browser.');
+const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+
+function compile(type, src){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) fail(gl.getShaderInfoLog(s) + '\n\n' + src);
+  return s;
+}
+function link(vs, fs, names){
+  const pr = gl.createProgram();
+  gl.attachShader(pr, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(pr, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(pr);
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) fail(gl.getProgramInfoLog(pr));
+  const U = {}; for (const n of names) U[n] = gl.getUniformLocation(pr, n);
+  return { pr, U };
+}
+const COMMON = ['uContent','uRes','uContentPx','uScroll','uCenter','uHalf','uRadius','uSq','uThick'];
+const BG    = link(VS_FULL, FS_BG,    [...COMMON, 'uShadow']);
+const GLASS = link(VS_QUAD, FS_GLASS, [...COMMON, 'uQuad','uBevel','uDepth','uLip','uSlope','uIOR',
+                                       'uDisp','uMag','uSpec','uFres','uFrost','uTint','uSamples','uGrid','uDebug']);
+gl.bindVertexArray(gl.createVertexArray());
+gl.enable(gl.BLEND);
+gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);   // premultiplied
+
+/* ------------------------------------------------------- content texture
+   In production this is a snapshot of your real DOM (html-to-image) or your
+   typography rendered as MSDF. For the lab, Canvas2D at device resolution
+   gives pixel-exact type and costs exactly one upload at startup: scrolling
+   is then a UV offset, so nothing re-rasterises and nothing re-uploads.    */
+const cc  = document.createElement('canvas');
+const ctx = cc.getContext('2d');
+const PAGE_H = 2400;
+const tex = gl.createTexture();
+
+function drawPage(wCSS, scale){
+  const W = Math.round(wCSS * scale), H = Math.round(PAGE_H * scale);
+  cc.width = W; cc.height = H;
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  const w = wCSS;
+
+  const g = ctx.createLinearGradient(0, 0, 0, PAGE_H);
+  g.addColorStop(0, '#0b0c0f'); g.addColorStop(0.5, '#121319'); g.addColorStop(1, '#08090b');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, w, PAGE_H);
+
+  const F = (px, wt=400) => `${wt} ${px}px ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif`;
+  const M = Math.max(40, w * 0.075);
+
+  // hairline grid: the single best diagnostic for refraction quality. Any
+  // wobble, banding or aliasing in the displacement shows up here first.
+  ctx.strokeStyle = 'rgba(255,255,255,.055)'; ctx.lineWidth = 1;
+  for (let x = 0; x < w; x += 40){ ctx.beginPath(); ctx.moveTo(x+.5, 0); ctx.lineTo(x+.5, PAGE_H); ctx.stroke(); }
+  for (let y = 0; y < PAGE_H; y += 40){ ctx.beginPath(); ctx.moveTo(0, y+.5); ctx.lineTo(w, y+.5); ctx.stroke(); }
+
+  ctx.textBaseline = 'alphabetic';
+  let y = 132;
+  const line = (txt, size, weight, color, ls='0px') => {
+    ctx.fillStyle = color; ctx.font = F(size, weight); ctx.letterSpacing = ls;
+    ctx.fillText(txt, M, y); ctx.letterSpacing = '0px';
+  };
+
+  line('SCROLL — WATCH THE EDGES', 13, 600, '#d8ff3e', '0.22em'); y += 72;
+
+  const H1 = Math.min(118, w * 0.108);
+  line('Refraction,', H1, 800, '#ffffff'); y += H1 * 0.96;
+  line('not blur.',  H1, 800, '#ffffff'); y += 86;
+
+  for (const t of [
+    'Every other liquid-glass demo on the web is a backdrop blur with a',
+    'white border on top. This one traces a ray through a bevelled surface,',
+    'bends it by Snell’s law, splits it into eight wavelengths, and checks',
+    'for total internal reflection at the exit face. That is why the letters',
+    'bend instead of smear — and why the rim throws a rainbow only when',
+    'there is contrast underneath it to split.'
+  ]){ line(t, 19, 400, '#9aa0ad'); y += 32; }
+  y += 44;
+
+  // saturated bands — dispersion reads hardest against saturated colour
+  const bands = ['#ff3d54','#ff9f1c','#d8ff3e','#2ee6a8','#3ea8ff','#8b5cf6'];
+  const bw = (w - M * 2) / bands.length;
+  bands.forEach((c,i)=>{ ctx.fillStyle = c; ctx.fillRect(M + i*bw, y, bw + 0.5, 92); });
+  y += 92 + 74;
+
+  const BIG = Math.min(178, w * 0.175);
+  line('01 / 04', BIG, 800, '#ffffff', '-0.03em'); y += 108;
+
+  line('SNELL · CAUCHY · FRESNEL · SCHLICK', 15, 500, '#6f7480', '0.16em'); y += 88;
+
+  const H2 = Math.min(92, w * 0.086);
+  line('Hold space to',   H2, 750, '#ffffff'); y += H2 * 0.98;
+  line('kill dispersion.', H2, 750, '#ffffff'); y += 74;
+
+  for (const t of [
+    'The difference between three RGB samples and eight spectral samples is',
+    'the difference between "chromatic aberration" and "glass". Three samples',
+    'fringe purple and green. Eight samples make a rainbow.'
+  ]){ line(t, 19, 400, '#9aa0ad'); y += 32; }
+  y += 56;
+
+  // fine type — proves magnified text stays legible
+  for (let i = 0; i < 16; i++){
+    line('the quick brown fox jumps over the lazy dog — 0123456789 — magnification test line ' + (i+1), 13, 400, '#c9ccd4');
+    y += 22;
+  }
+  y += 60;
+  line('Ship it.', Math.min(104, w * 0.098), 800, '#ffffff');
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, cc);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  if (aniso){
+    const maxA = gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+    gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, maxA));
+  }
+  return { W, H };
+}
+
+/* ------------------------------------------------------------------ state */
+let dpr = 1, texPx = { W:1, H:1 }, maxScroll = 1;
+let scroll = 0, targetScroll = 0, vel = 0, squash = 0;
+let center = { x:0, y:0 }, userMoved = false, showGrid = false, abOff = false, debugMode = 0;
+
+function resize(){
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const wCSS = window.innerWidth, hCSS = window.innerHeight;
+  canvas.width  = Math.round(wCSS * dpr);
+  canvas.height = Math.round(hCSS * dpr);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  texPx = drawPage(wCSS, dpr);
+  maxScroll = Math.max(1, (PAGE_H - hCSS) * dpr);
+  if (!userMoved){ center.x = canvas.width * 0.5; center.y = canvas.height * 0.5; }
+}
+
+/* --------------------------------------------------------------- controls */
+const ids = ['ior','disp','samp','depth','mag','bev','thick','slope','lip','rad','sq','pw','ph',
+             'spec','fres','frost','tint','sh','react'];
+const fmt = { ior:3, disp:2, samp:0, depth:1, mag:3, bev:1, thick:1, slope:2, lip:2, rad:0, sq:1,
+              pw:0, ph:0, spec:2, fres:2, frost:2, tint:3, sh:2, react:2 };
+function syncUI(){
+  for (const k of ids){
+    const s = document.getElementById('s_'+k), o = document.getElementById('o_'+k);
+    if (!s) continue;
+    s.value = (k === 'rad') ? Math.min(P[k], Math.min(P.pw, P.ph) / 2) : P[k];
+    o.textContent = Number(P[k]).toFixed(fmt[k]);
+  }
+}
+for (const k of ids){
+  const s = document.getElementById('s_'+k);
+  if (s) s.addEventListener('input', () => { P[k] = parseFloat(s.value); syncUI(); });
+}
+document.querySelectorAll('[data-preset]').forEach(b =>
+  b.addEventListener('click', () => { Object.assign(P, DEFAULTS, PRESETS[b.dataset.preset]); syncUI(); }));
+document.getElementById('b_reset').addEventListener('click', () => { Object.assign(P, DEFAULTS); syncUI(); });
+document.getElementById('b_copy').addEventListener('click', async e => {
+  try { await navigator.clipboard.writeText(JSON.stringify(P, null, 2)); e.target.textContent = 'Copied'; }
+  catch(_) { e.target.textContent = 'Blocked'; }
+  setTimeout(() => e.target.textContent = 'Copy JSON', 1100);
+});
+document.getElementById('uihead').addEventListener('click', () =>
+  document.getElementById('ui').classList.toggle('collapsed'));
+
+/* ----------------------------------------------------------- interaction */
+addEventListener('wheel', e => {
+  targetScroll = Math.max(0, Math.min(maxScroll, targetScroll + e.deltaY * dpr));
+}, { passive:true });
+let touchY = null;
+addEventListener('touchstart', e => touchY = e.touches[0].clientY, { passive:true });
+addEventListener('touchmove', e => {
+  if (touchY === null) return;
+  const y = e.touches[0].clientY;
+  targetScroll = Math.max(0, Math.min(maxScroll, targetScroll + (touchY - y) * 2 * dpr));
+  touchY = y;
+}, { passive:true });
+addEventListener('touchend', () => touchY = null, { passive:true });
+
+let dragging = false, dragOff = { x:0, y:0 };
+canvas.addEventListener('pointerdown', e => {
+  const x = e.clientX * dpr, y = e.clientY * dpr;
+  if (Math.abs(x - center.x) < P.pw * dpr * 0.6 && Math.abs(y - center.y) < P.ph * dpr * 0.6){
+    dragging = true; userMoved = true; dragOff = { x: x - center.x, y: y - center.y };
+    canvas.classList.add('drag'); canvas.setPointerCapture(e.pointerId);
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  center.x = e.clientX * dpr - dragOff.x;
+  center.y = e.clientY * dpr - dragOff.y;
+});
+canvas.addEventListener('pointerup', () => { dragging = false; canvas.classList.remove('drag'); });
+
+addEventListener('keydown', e => {
+  if (e.code === 'Space'){ abOff = true; e.preventDefault(); }
+  if (e.code === 'KeyG') showGrid = !showGrid;
+  if (e.code === 'KeyD') debugMode = (debugMode + 1) % 6;
+  if (e.code === 'KeyH'){
+    const ns = [document.getElementById('ui'), document.getElementById('hint'), document.getElementById('fps')];
+    const hide = ns[0].style.display !== 'none';
+    ns.forEach(n => n.style.display = hide ? 'none' : '');
+  }
+});
+addEventListener('keyup', e => { if (e.code === 'Space') abOff = false; });
+
+/* ---------------------------------------------------------------- render */
+let last = performance.now(), fpsAcc = 0, fpsN = 0;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function setCommon(o, hx, hy, rad, thick){
+  gl.uniform1i(o.U.uContent, 0);
+  gl.uniform2f(o.U.uRes, canvas.width, canvas.height);
+  gl.uniform2f(o.U.uContentPx, texPx.W, texPx.H);
+  gl.uniform1f(o.U.uScroll, scroll);
+  gl.uniform2f(o.U.uCenter, center.x, center.y);
+  gl.uniform2f(o.U.uHalf, hx, hy);
+  gl.uniform1f(o.U.uRadius, rad);
+  gl.uniform1f(o.U.uSq, P.sq);
+  gl.uniform1f(o.U.uThick, thick);
+}
+
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  fpsAcc += 1 / Math.max(dt, 1e-4); fpsN++;
+  if (fpsN >= 30){ document.getElementById('fps').textContent = Math.round(fpsAcc / fpsN) + ' fps'; fpsAcc = 0; fpsN = 0; }
+
+  const prev = scroll;
+  scroll += (targetScroll - scroll) * Math.min(1, dt * 12);
+  vel = (scroll - prev) / Math.max(dt, 1e-4);
+
+  // the "liquid" part: fast scroll thickens the glass and squashes it a
+  // little, then it springs back. Without this the panel feels like a decal.
+  const want = Math.max(-1, Math.min(1, vel / 2600)) * (reduceMotion ? 0 : P.react);
+  squash += (want - squash) * Math.min(1, dt * 9);
+
+  const hx    = P.pw * 0.5 * dpr * (1 - squash * 0.03);
+  const hy    = P.ph * 0.5 * dpr * (1 + squash * 0.05);
+  const rad   = Math.min(Math.min(P.rad, Math.min(P.pw, P.ph) / 2) * dpr, Math.min(hx, hy));
+  const thick = P.thick * dpr * (1 + Math.abs(squash) * 0.22);
+  const depth = P.depth * dpr * (1 + Math.abs(squash) * 0.30);
+
+  // ---- PASS A: page + contact shadow ----
+  gl.useProgram(BG.pr);
+  gl.disable(gl.BLEND);
+  setCommon(BG, hx, hy, rad, thick);
+  gl.uniform1f(BG.U.uShadow, P.sh);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // ---- PASS B: glass, over its bounding box only ----
+  const pad = Math.max(4, 3 * dpr);
+  const x0 = Math.max(0, center.x - hx - pad), y0 = Math.max(0, center.y - hy - pad);
+  const x1 = Math.min(canvas.width, center.x + hx + pad), y1 = Math.min(canvas.height, center.y + hy + pad);
+  if (x1 > x0 && y1 > y0){
+    gl.useProgram(GLASS.pr);
+    gl.enable(gl.BLEND);
+    setCommon(GLASS, hx, hy, rad, thick);
+    gl.uniform4f(GLASS.U.uQuad, x0, y0, x1, y1);
+    gl.uniform1f(GLASS.U.uBevel, P.bev * dpr);
+    gl.uniform1f(GLASS.U.uDepth, depth);
+    gl.uniform1f(GLASS.U.uLip, P.lip);
+    gl.uniform1f(GLASS.U.uSlope, P.slope);
+    gl.uniform1f(GLASS.U.uIOR, P.ior);
+    gl.uniform1f(GLASS.U.uDisp, abOff ? 0.0 : P.disp);
+    gl.uniform1f(GLASS.U.uMag, P.mag);
+    gl.uniform1f(GLASS.U.uSpec, P.spec);
+    gl.uniform1f(GLASS.U.uFres, P.fres);
+    gl.uniform1f(GLASS.U.uFrost, P.frost);
+    gl.uniform1f(GLASS.U.uTint, P.tint);
+    gl.uniform1i(GLASS.U.uSamples, Math.round(P.samp));
+    gl.uniform1i(GLASS.U.uGrid, showGrid ? 1 : 0);
+    gl.uniform1i(GLASS.U.uDebug, debugMode);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  requestAnimationFrame(frame);
+}
+
+addEventListener('resize', () => { clearTimeout(window.__rt); window.__rt = setTimeout(resize, 120); });
+syncUI();
+resize();
+requestAnimationFrame(frame);
+window.__lab = {
+  P,
+  set scroll(v){ targetScroll = scroll = v; },
+  get scroll(){ return scroll; },
+  setCenter(x, y){ userMoved = true; center.x = x * dpr; center.y = y * dpr; },
+  set debug(v){ debugMode = v; },
+  sync: syncUI,
+  get dpr(){ return dpr; }
+};
+window.__glassReady = true;
+</script>
+</body>
+</html>

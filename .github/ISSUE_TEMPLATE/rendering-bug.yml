@@ -1,0 +1,37 @@
+name: Rendering bug
+description: It looks wrong on your hardware
+labels: ["rendering"]
+body:
+  - type: markdown
+    attributes:
+      value: "A screenshot is worth more than any description here. Please include one."
+  - type: textarea
+    id: what
+    attributes:
+      label: What looks wrong
+      placeholder: "Sparkling ring at the rim, milky centre, no dispersion, black panel..."
+    validations: { required: true }
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: Drag an image in. Include the debug views if you can (press D to cycle).
+    validations: { required: true }
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: "Safari 26.1"
+    validations: { required: true }
+  - type: input
+    id: gpu
+    attributes:
+      label: OS and GPU
+      description: "chrome://gpu or Apple menu > About This Mac"
+      placeholder: "macOS 26.2, Apple M3 Pro"
+    validations: { required: true }
+  - type: input
+    id: fps
+    attributes:
+      label: FPS shown top-left
+      placeholder: "120"

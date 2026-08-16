@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.gif binary
+*.html linguist-detectable=true
+docs/* linguist-documentation=true
